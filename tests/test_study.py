@@ -195,13 +195,17 @@ def test_duplicate_student_ids_are_rejected() -> None:
 
 
 def test_manifest_covers_current_source_files(tmp_path: Path) -> None:
+    from college_access import study
     from college_access.study import build_manifest, sha256
 
     input_path = tmp_path / "artificial_input.dta"
     input_path.write_bytes(b"synthetic test input")
     manifest = build_manifest(input_path)
     assert manifest["input_sha256"] == sha256(input_path)
-    assert set(manifest["code_sha256"]) == {
-        "__init__.py", "data.py", "study.py", "study_models.py",
+    source_directory = Path(study.__file__).parent
+    expected_hashes = {
+        path.name: sha256(path)
+        for path in source_directory.glob("*.py")
     }
+    assert manifest["code_sha256"] == expected_hashes
     assert manifest["brr"]["replicates"] == 200

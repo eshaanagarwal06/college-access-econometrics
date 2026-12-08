@@ -1,0 +1,32 @@
+{
+  "status": "complete",
+  "input_file": "hsls09_16_student_pets_pear_v1_0.dta",
+  "input_sha256": "4d37aa9e921592462e3aee344aced0ee5a1bb8652400201ca731e3c448880dd7",
+  "python": "3.14.10",
+  "packages": {
+    "numpy": "2.5.5",
+    "pandas": "2.3.3",
+    "scipy": "1.18.1",
+    "patsy": "1.0.3"
+  },
+  "weight": "W4W1STU",
+  "replicates": 200,
+  "brr_center": "full estimate",
+  "code_sha256": {
+    "__init__.py": "67cbca4f8226ce4c8c8f58490b58c72d260662131313203999ee0ff819924b04",
+    "data.py": "4488aa1758fd53f47fe5eb8f98c6561a47b7bbb6271d6dde7a848c7098cd502b",
+    "pathways.py": "3d81f281c1992ba7874fdc2414b755fb0f7fcf01ebdb410170b354acec7d4754",
+    "study.py": "17ae5d4b8ea67d50b04fbbc3fcb5edd1162a52478986bc845ba1f6043cd775f1",
+    "study_models.py": "46934952ebef7aa9f04e1982788e1000ad6ea7f763a185ade6abf1c859381b92"
+  },
+  "output_rows": {
+    "destination_rates": 80,
+    "cohort_bounds": 60,
+    "destination_contrasts": 82,
+    "gap_bounds": 8,
+    "decomposition": 76,
+    "evidence_audit": 44,
+    "sample_flow": 3,
+    "response_patterns_local": 178
+  }
+}

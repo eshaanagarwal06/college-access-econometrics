@@ -40,8 +40,9 @@ The program executes 14 specifications and 200 BRR replicate fits per model, and
 src/college_access/
     data.py           # load survey fields, recode, select samples
     study_models.py   # weighted estimators, BRR, probability contrasts
-    study.py          # specifications, descriptive tables, execution
-tests/test_study.py  # independent numerical and synthetic-data tests
+    study.py          # conditional selectivity models and execution
+    pathways.py       # cohort-wide destinations, bounds and decomposition
+tests/               # numerical and synthetic-data tests
 docs/analysis_plan.md
 data/README.md
 ```
@@ -61,3 +62,26 @@ data/README.md
 | `gpa_support.csv` | Sample support for GPA scenarios |
 
 Keep all student-level data local. Publish only reviewed aggregate outputs; detailed missingness tables may contain very small cells. Survey weights do not eliminate item nonresponse or conditional selection. Report pointwise confidence intervals and avoid causal interpretations of coefficient or probability changes across models.
+
+## Cohort-wide pathways through February 2016
+
+Estimate mutually exclusive post-high-school destinations for the positive-weight
+baseline-to-second-follow-up domain with known baseline SES. Retain unresolved
+participation and unknown institution selectivity as separate categories. This
+module also calculates partial-identification bounds and decomposes confirmed
+access disparities into participation and destination components on the domain
+with resolved participation. All contrasts use paired BRR estimates.
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+python -m college_access.pathways \
+  --input data/raw/hsls09_16_student_pets_pear_v1_0.dta \
+  --out results/pathways
+```
+
+See the [pathways methodology](docs/analysis_plan.md#cohort-wide-pathways-through-february-2016).
+Outputs include `destination_rates.csv`, `cohort_bounds.csv`,
+`destination_contrasts.csv`, `gap_bounds.csv`, `decomposition.csv`,
+`sample_flow.csv` and `manifest.json`. `evidence_audit.csv` and
+`response_patterns_local.csv` are local diagnostics, not publication tables.
+Review all outputs for sparse cells before publishing.

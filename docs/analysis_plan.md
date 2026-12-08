@@ -24,7 +24,7 @@ Prespecified expectations pooling: 1–4 high school through associate's degree;
 - S1 weighted LPM, same sample/covariates; predictions may lie outside [0,1].
 - S2 include unclassified four-year destinations as not confirmed highly selective. Sample changes; contrast is sensitivity to both definition and composition.
 - S3/S4 compare base-to-follow-up and second-follow-up weights on the identical common positive-weight sample.
-- E1–E4: common sample with valid transcript GPA and both SES waves, use W4W1W2W3STU (covers the four student survey waves; it does NOT specifically adjust for high-school transcript response). Compare baseline model, add GPA, fit categorical SES × continuous centered GPA, substitute first-follow-up SES. Interpret this extension as weighted complete-case exploratory analysis; document lack of a matching transcript-plus-wave-4 weight and assess it before population claims. Report overlap by SES and within ±0.25 GPA of each plotted value; do not interpret unsupported predictions. A nonlinear GPA spline, transcript-response sensitivity, and a direct cohort-wide access outcome with aligned measurement windows are planned, not implemented.
+- E1–E4: common sample with valid transcript GPA and both SES waves, use W4W1W2W3STU (covers the four student survey waves; it does NOT specifically adjust for high-school transcript response). Compare baseline model, add GPA, fit categorical SES × continuous centered GPA, substitute first-follow-up SES. Interpret this extension as weighted complete-case exploratory analysis; document lack of a matching transcript-plus-wave-4 weight and assess it before population claims. Report overlap by SES and within ±0.25 GPA of each plotted value; do not interpret unsupported predictions. A nonlinear GPA spline and transcript-response sensitivity are planned. The cohort-wide analysis below uses a separate, aligned domain.
 
 ## Survey inference
 
@@ -45,3 +45,79 @@ The command reads only named variables and weights, keeps input unchanged, hashe
 
 ## Penalized logistic estimation
 Sparse demographic categories can cause quasi-complete separation in survey replicates. Retain all categories and observations. Use ridge-penalized weighted logistic regression consistently across M1–M4 and every logistic robustness model, with fixed lambda 0.16 and all slopes penalized but intercept unpenalized. Maximize the weighted log likelihood minus lambda/2 times the sum of squared slopes; normalize weights to sum to the fixed domain sample size in each fit (zero weights remain zero). This is weak shrinkage on the stated coefficient scales, not a tuned prediction model; treatment coding and variable scaling affect shrinkage. Check M4 at lambda 0.04 and 0.64 and retain the unpenalized LPM as an alternative estimator. The penalty is fixed, not selected using statistical significance. BRR replicate refits include the same penalty and replicate-specific standardization of predicted probabilities. If a category is unsupported in a replicate its coefficient is regularized rather than independently identified. Do not interpret rare-group coefficients as precise population effects. See Mansournia et al. (2018), Separation in Logistic Regression: Causes, Consequences, and Control, American Journal of Epidemiology, https://doi.org/10.1093/aje/kwx299. This is a ridge method, not Firth estimation.
+
+## Cohort-wide pathways through February 2016
+
+**Question.** How do postsecondary participation and the first reported
+institutional destination jointly vary with baseline SES? The domain is all
+records with positive `W4W1STU` and known `X1SESQ5`. No restriction on GPA,
+academic covariates, or college attendance is imposed. NCES 2018-140, section
+6.5, identifies `W4W1STU` for base-year and second-follow-up student data;
+use all 200 corresponding BRR weights. This is not a claim to observe
+every member of the original cohort.
+
+**Timing and measurement.** The NCES second-follow-up instrument, S4 B12,
+B14 and I01–I05, defines attendance between high-school exit/completion
+and February 2016, excluding attendance during high school and after the
+cutoff. `X4PS1SELECT` and `X4PS1LEVEL` describe the first reported post-high-school
+institution, not the most selective institution ever attended. NCES notes
+that a small number of respondents report a first institution with a later
+start date than another reported institution. Therefore the estimand uses
+the first *reported* destination, not a reconstructed chronological history.
+The primary participation field `S4EVRATNDCLG` may include logically inferred
+responses. Use NCES's imputed composite `X4EVRATNDCLG` only as a fallback for
+missing reported participation in a sensitivity analysis.
+
+**Classification.** Code 0 participation with no contradictory enrollment
+evidence is nonparticipation. Code 1 is participation. Map valid selectivity
+codes 1–6 to highly selective, moderately selective, inclusive, unclassified
+four-year, or less-than-four-year (codes 5–6). When selectivity is missing
+and the institution level is known, classify shorter institutions as
+less-than-four-year and four-year institutions as unclassified. A disagreement
+between observed level and selectivity leaves the destination unknown. A
+reported nonparticipant with valid first-institution information or enrollment
+status 1–4, or reported participant with `X4FB16ENRSTAT=5`, is treated as
+unresolved participation rather than forced into a destination. Missing
+participation remains unresolved even if other evidence is present. This
+conservative rule will be evaluated using the aggregate response-pattern audit.
+Negative survey codes are not valid outcomes.
+
+**Estimands and inference.** Compute weighted shares of all eight
+mutually exclusive categories by quintile, with the same denominator within
+each quintile. Use full and replicate survey weights separately, then compute
+paired BRR differences for adjacent quintiles, Q5–Q1, and the contrast
+(Q5–Q4)–(Q2–Q1) in confirmed highly selective enrollment. All estimates
+are on the probability scale, not percentages.
+
+For each quintile, the lower bound for highly selective access is the
+confirmed highly selective share; the upper bound additionally treats all
+unclassified four-year, unknown enrolled destinations and unresolved
+participation as potentially highly selective. The analogous enrollment
+bounds include confirmed enrollment versus everyone other than confirmed
+nonparticipants. The gap is bounded by lower(Q5)–upper(Q1) and
+upper(Q5)–lower(Q1). These are worst-case classification bounds conditional
+on the survey domain and accuracy of resolved classifications, not confidence
+intervals or bounds for survey unit nonresponse. Approximate pointwise
+BRR intervals apply to the individual estimated endpoints. Zero-event
+cells may have degenerate BRR intervals; this does not prove zero population
+risk. No simultaneous confidence set is claimed.
+
+**Descriptive decomposition.** Restrict to resolved participation; define
+A as enrollment probability and S as the highly selective share among
+enrollees. Then access = A*S. The top-bottom gap equals
+(A5−A1)*(S5+S1)/2 + (S5−S1)*(A5+A1)/2. Evaluate the formula with
+confirmed selective destinations only and under a sensitivity scenario
+assigning all uncertain enrolled destinations to highly selective. The two
+scenarios do not themselves bound the individual decomposition components.
+Unresolved participation is excluded from both factors, not coded as
+nonenrollment. Use paired replicates for both components and their difference.
+This is a descriptive arithmetic decomposition, not a causal attribution.
+
+**Sources.** NCES second-follow-up student instrument, S4 B12, B14, I01–I05:
+https://nces.ed.gov/surveys/hsls09/pdf/HSLS09_Second_Follow-up_Student_Instrument.pdf
+NCES 2018-140, sections 6.5–6.6:
+https://nces.ed.gov/pubs2018/2018140.pdf
+The official NCES indicator on young adult outcomes by SES provides a
+useful external descriptive comparison, but its weights and denominator
+must be reconciled before treating it as a numerical benchmark:
+https://nces.ed.gov/programs/coe/indicator/tbe/educational-attainment-and-poverty
