@@ -1,0 +1,21 @@
+# Sources and research context
+
+## Data and methodology
+
+- NCES (2011). *HSLS:09 Base-Year Data File Documentation*, NCES 2011-328, Appendix F, pp. F-16–F-17 (baseline SES); [manual](https://nces.ed.gov/surveys/hsls09/pdf/2011328_1.pdf) and [student codebook](https://nces.ed.gov/surveys/hsls09/pdf/2011328_2.pdf#page=36).
+- NCES (2018). *HSLS:09 Base-Year to Second Follow-Up Data File Documentation*, NCES 2018-140. [Main manual](https://nces.ed.gov/pubs2018/2018140.pdf), sections 6.3.1.1, 6.4.5, Table 27, section 6.5.1 equation 6-1, sections 6.7–6.9; [Appendixes G–L](https://nces.ed.gov/pubs2018/2018140_AppendixesG-L.pdf), Appendix J and Appendix L pp. L-3, L-11, L-14–15, L-18. Appendix L is verified against the supplied official PDF.
+- NCES. [HSLS:09 data products](https://nces.ed.gov/surveys/hsls09/hsls09_data.asp); [second-follow-up student instrument](https://nces.ed.gov/surveys/hsls09/pdf/HSLS09_Second_Follow-up_Student_Instrument.pdf), printed pp. 26–29.
+- NCES. [HSLS disclosure summary](https://nces.ed.gov/fCSM/hsls09.asp); [NCES Standard 4-2](https://nces.ed.gov/statprog/2002/std4_2.asp). Consult applicable public-use rules and review combined exhibits before release; no agency certification claimed.
+
+## Closest empirical precedents
+
+- NCES (2019). *Young Adult Educational and Employment Outcomes by Family Socioeconomic Status*. [Condition of Education indicator](https://nces.ed.gov/programs/coe/indicator/tbe/), Figures 2 and 5. Same cohort and period; a direct benchmark, not an exact replication. [Digest 2018 Table 302.44](https://nces.ed.gov/programs/digest/d18/tables/dt18_302.44.asp) has not been fully reconciled.
+- Pell Institute & PennAHEAD (2026). *Indicators of Higher Education Equity in the United States: 2026 Historical Trend Report*, Figure 2.6; [technical appendix](https://www.pellinstitute.org/wp-content/uploads/2026/05/Technical-Appendix-v1.1_Pell-Institute-2026-Indicators.pdf#page=63), Table A34, pp. A-57–A-58. Uses X4PS1SELECT, X4X2SESQ5, X3HSCOMPSTAT and W4STUDENT (PowerStats retrieval code gwjflw); reports similar gradients among high-school completers. Our baseline SES/cohort specification and explicit cross-outcome ratio/uncertainty comparison differ.
+- Bastedo & Jaquette (2011). *Running in Place: Low-Income Students and the Dynamics of Higher Education Stratification*. [EEPA](https://doi.org/10.3102/0162373711406718). Cohort comparisons of academic preparation and institutional stratification.
+- Chetty, Friedman, Saez, Turner & Yagan (2020). *Income Segregation and Intergenerational Mobility Across Colleges in the United States*. [QJE](https://doi.org/10.1093/qje/qjaa005). Administrative income and college sorting evidence; does not use this SES composite or gap contrast.
+- Lucas (2001). *Effectively Maintained Inequality: Education Transitions, Track Mobility, and Social Background Effects*. [American Journal of Sociology, 106(6)](https://www.journals.uchicago.edu/toc/ajs/2001/106/6). Conceptual distinction between quantitative access and qualitative differentiation.
+- Hoxby & Avery (2013). *The Missing “One-Offs”: The Hidden Supply of High-Achieving, Low-Income Students*. [NBER working-paper version](https://www.nber.org/papers/w18586). Application behavior, not causal evidence from our descriptive analysis.
+- Reber & Smith (2023). *College Enrollment Disparities: Understanding the Role of Academic Preparation*. [Brookings](https://www.brookings.edu/articles/college-enrollment-disparities/). Closely related HSLS research on preparation and enrollment.
+- Marto & Wittman (2026). *Risky College Admissions and the (Mis)Allocation of Talent*. [Federal Reserve working paper](https://fedinprint.org/item/fedlwp/104072/original). Application/admission/enrollment mechanisms with richer HSLS information.
+
+The underlying SES gradient is already documented. The proposed incremental contribution is comparing the relative location of probability gaps across nested outcomes using a common cohort, paired survey inference and conservative classification bounds. This is not a claim to have invented a new inequality index or established an unexplored subject. The manuscript should independently verify bibliographic details and assess novelty against the closest full texts.

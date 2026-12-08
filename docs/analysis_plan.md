@@ -1,17 +1,56 @@
-# Analysis plan — concentration of socioeconomic disparities
+# Analysis plan
 
-Decision date: December 8, 2026. Retrospective, informed by earlier exploratory estimates; not preregistered. Parent repository main commit `373b29abd959875fac64e15f26c72b7240856a2e`. The historical regression and pathway decomposition are superseded for this paper and preserved in Git history.
+## Question and scope
 
-**Question.** Is the SES gradient in first highly selective college attendance more concentrated near the top of the distribution than the gradient in any college attendance? A descriptive study of institutional stratification in human capital investment, not identification of admissions barriers or causal returns. The two supporting questions concern intermediate institution categories and sensitivity to incomplete classification / alternative measurement.
+Is the top-to-bottom SES gap in confirmed attendance at a highly selective first postsecondary institution more concentrated between the fourth and fifth SES quintiles than the corresponding gap in any postsecondary attendance?
 
-**Population.** Fall 2009 ninth-graders in the HSLS target population represented by positive baseline-to-second-follow-up student weights and observed baseline SES. Use 2009–16 PETS/PEAR v1.0 public-use file, wave 4 outcomes through February 2016. No graduate, college attendee, transcript or covariate restriction. Unit: student. No controls. Official NCES SES quintiles (not income quintiles). First reported post-high-school institution, not highest selectivity ever attended. See data dictionary.
+The contribution is a descriptive comparison of the shape of attendance gaps, rather than their size alone. The two supporting questions concern intermediate institutional categories and sensitivity to uncertain outcomes and alternative measures. The design was selected after exploratory estimates; it is not preregistered. There are no regression controls or causal identification claims.
 
-**Estimator.** For each quintile q and outcome k, P(q,k) = weighted share of eligible students with confirmed outcome. Four nested outcomes: any attendance, first four-year, first moderate/highly selective four-year, first highly selective four-year. Keep uncertain outcomes in denominator. Confirmed shares are lower bounds on actual probabilities conditional on correct known classifications. R(k) = [P(5,k)-P(4,k)]/[P(5,k)-P(1,k)]. Primary statistic theta = R(highly selective) - R(any). R is a ratio of increments, not a population share or conventional inequality index. Equal increments imply 1/4; nonmonotone gradients may produce values outside [0,1]. Positive denominator required in full and every replicate. Do not constrain to monotonicity. Report all quintile probabilities and total gaps to avoid misleading normalization.
+## Population and outcomes
 
-**Bounds.** For each group/outcome, lower = confirmed share; upper = confirmed plus potentially qualifying uncertain cases. For any attendance, only unresolved participation is uncertain; for four-year, unresolved participation and unknown destination; for selectivity, also known unclassified four-year. Treat group-specific probability intervals as a rectangle. Evaluate R at all eight combinations of lower/upper endpoints for q=1,4,5. A linear-fractional function with positive denominator achieves extrema at vertices; require minimum possible denominator P5_lower-P1_upper > 0 in every replicate. Difference bounds = high lower minus any upper and high upper minus any lower. This is conservative because nesting across outcomes is not imposed. Bounds are conditional on resolved classification validity, not unit nonresponse. Absolute top-minus-bottom adjacent increment contrast K = P5-P4-P2+P1, with analogous interval arithmetic. Report unfavorable results.
+Use the HSLS:09 2009–16 PETS/PEAR v1.0 public-use student file, with baseline SES and second-follow-up attendance through February 2016. The target population is the fall 2009 ninth-grade cohort represented by the baseline-to-second-follow-up longitudinal weight, alive at follow-up. The analytic domain consists of positive `W4W1STU` weights and valid baseline SES quintiles. Students who did not attend college, did not complete high school or have uncertain attendance/destination information are not dropped on those grounds. The unit is the student.
 
-**Inference.** W4W1STU and 200 matching BRR weights; recompute all statistics for each replicate, center on full estimate, variance = sum squared deviations / 200. Normal pointwise 95% intervals; for identified set, outer region using lower endpoint minus 1.96 SE and upper endpoint plus 1.96 SE (Bonferroni one-sided tails under approximate normality; not exact coverage, especially at nonregular vertices). No silent replicate failures. Report minimum denominators and vertex switching diagnostic. No significance-based selection.
+Four nested outcomes: any postsecondary attendance; first four-year institution; first moderately or highly selective four-year institution; first highly selective four-year institution. Any attendance includes eligible trade-school and non-degree attendance after high school. Institutional outcomes use the first reported institution, not the most selective institution ever attended. See the data dictionary for routing and definitions.
 
-**Robustness.** (1) conservative classification bounds plus imputed participation fallback; (2) absolute K contrast; (3) weighted SES deciles using X1SES, ties kept intact, rank groups recomputed in each replicate; compare the top adjacent increment relative to full D10–D1 gap, benchmark 1/9. Deciles use different boundaries and are descriptive sensitivity, not exact replication. No multiple-testing or causal claims. Ceiling effects and scale dependence are substantive limitations. The sample is historical, selectivity is not college quality, and the normalized statistic was chosen after exploratory results. No further extensions unless needed to correct validity.
+## Weighted estimates
 
-**Outputs.** Group probabilities and intervals, main concentration ratios and paired contrast, uncertainty bounds and absolute sensitivity, decile estimates and denominator diagnostics; seven aggregate CSVs and a run manifest are the authoritative table inputs. Two optional main figures; no duplicate table exports. No raw data, small-cell response patterns or respondent identifiers in publication outputs. Technical manual equation and weight applicability verified after initial estimation; see data dictionary. Full composite construction/routing and disclosure review remain required before public release.
+For outcome k and SES group q, let w_i be the full survey weight and L_ik and U_ik be confirmed and possible binary indicators. Both are defined for every student in the analytic domain. The weighted confirmed share is
+
+`P_lower(q,k) = sum(w_i * L_ik) / sum(w_i)` within group q.
+
+The possible share `P_upper(q,k)` replaces L with U. Confirmed events have L=U=1; confirmed non-events have L=U=0; unresolved events have L=0, U=1. Under correct known classifications these are lower and upper bounds on the outcome probability, not a point identification of the actual rate. No complete-case denominator is used. The primary rule uses the original attendance survey field (which can incorporate logical inference); a sensitivity rule fills its missing values with the NCES imputed composite.
+
+For a given outcome, use the confirmed probabilities P1 through P5:
+
+- Total gap: `G = P5 - P1`.
+- Top adjacent increment: `T = P5 - P4`.
+- Upper-end ratio: `R = T / G`.
+- Primary contrast: `theta = R_highly_selective - R_any`.
+
+If the four adjacent increments were equal, R would be 0.25. The ratio measures the contribution of one increment to a probability gap, not the proportion of attendees from Q5 or a standard inequality index. It is not constrained to [0,1] if a gradient is nonmonotone. Positive total gaps are required. Report all group probabilities and total gaps to make normalization transparent.
+
+## Classification bounds
+
+Treat the probabilities for Q1, Q4 and Q5 as lying within their group-specific confirmed-to-possible intervals. The ratio is linear-fractional; if `P5_lower - P1_upper > 0`, its minimum and maximum over the rectangle occur at corners. Evaluate all eight corners, rather than assigning every unknown case identically across groups. Enforce this denominator condition for every weight vector.
+
+Let `R_low(k)` and `R_high(k)` denote the extrema for outcome k. A conservative interval for the difference is
+
+`[R_low(highly_selective) - R_high(any), R_high(highly_selective) - R_low(any)]`.
+
+Cross-outcome nesting is relaxed in forming the difference interval, so the bounds need not be sharp. They concern item-level classification uncertainty conditional on accurate known classifications and the weighted domain; they do not bound unit nonresponse, mismeasurement of confirmed outcomes or SES error.
+
+## Survey inference
+
+Use `W4W1STU` and 200 matching BRR weights, with the full estimate at index zero. Recompute every probability, ratio, contrast and bound endpoint for each replicate. Following NCES 2018-140, equation 6-1, the variance is `sum((theta_r - theta_full)^2) / 200` (full-estimate centered; no Fay factor). Construct pointwise normal 95% intervals with 1.95996398454 times the standard error. Paired differences are formed within replicate, not by adding separate variance estimates.
+
+For a conservative estimated classification interval `[a,b]`, report the approximate outer sampling region `[a - 1.96*SE(a), b + 1.96*SE(b)]`. This uses a Bonferroni argument for the two one-sided tails under approximate normality. Extrema may be nonregular; this is not an exact or uniformly valid confidence set. No failed replicates may be omitted. The minimum feasible denominator and optimizing-vertex changes are recorded for inspection.
+
+## Sensitivity checks
+
+1. Classification bounds and the imputed participation fallback described above.
+2. Absolute contrast `K = (P5-P4) - (P2-P1)`, compared between highly selective and any attendance; analogous linear interval bounds use the adverse endpoints of each signed term. Report the unfavorable bound result, not just the confirmed contrast.
+3. Weighted SES deciles using baseline `X1SES`. Group identical scores, assign each unique score a weighted midpoint rank, and use ten equal rank intervals. Recompute boundaries under each weight vector. The top increment is D10 minus D9, the denominator D10 minus D1, and equal increments imply 1/9. This is a related but distinct sensitivity estimand, not an exact replication of the quintile contrast.
+
+## Interpretation
+
+The study measures relative gap concentration on the probability scale. A smaller total gap can have a higher ratio. A participation ceiling near 100%, differing outcome prevalence and choice of scale may contribute to the shape. No controls are needed to describe the unconditional cohort gradient; it cannot separate admissions, preferences, preparation, resources or information. SES is not income alone. First-institution selectivity is not college quality, degree completion or earnings. Findings concern one historical cohort and observation window. Intermediate categories are descriptive comparisons; do not claim all adjacent differences are statistically distinguishable or interpret pointwise intervals as simultaneous inference.

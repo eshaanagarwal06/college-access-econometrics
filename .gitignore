@@ -26,3 +26,6 @@ dist/
 # Review aggregate results before explicitly staging them.
 /results/
 /exhibits/
+
+# Private manuscript and working notes.
+/paper/

@@ -1,4 +1,8 @@
-"""Generate the two planned paper figures from a completed aggregate run."""
+"""Generate the two paper figures from completed aggregate CSV files.
+
+Read probabilities.csv and concentration.csv; save two PNGs. No student data
+or additional statistical estimation is needed.
+"""
 
 import argparse
 import json
@@ -15,7 +19,7 @@ LABELS = {"any": "Any college", "four_year": "First four-year",
           "highly_selective": "First highly selective"}
 
 
-def report(run_directory: Path, output_directory: Path) -> None:
+def make_figures(run_directory: Path, output_directory: Path) -> None:
     """Render two figures from completed aggregate CSVs, without duplicating tables."""
     manifest = json.loads((run_directory / "manifest.json").read_text())
     if manifest["status"] != "complete":
@@ -61,7 +65,7 @@ def main() -> None:
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    report(args.run, args.out)
+    make_figures(args.run, args.out)
 
 
 if __name__ == "__main__":
