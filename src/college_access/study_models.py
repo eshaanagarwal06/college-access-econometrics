@@ -1,126 +1,356 @@
-"""Survey-weighted binary models and BRR inference (NCES 2018-140, eq. 6-1)."""
+"""Weighted binary regression and NCES balanced repeated replication (BRR)."""
+
+from typing import Sequence
+
 import numpy as np
 import pandas as pd
 import patsy
-from scipy.special import expit
-from scipy.stats import norm, chi2
+from numpy.typing import NDArray
 from scipy.linalg import solve
+from scipy.special import expit
+from scipy.stats import norm
+
+FloatArray = NDArray[np.float64]
+Scenario = tuple[str, dict[str, int | float]]
 
 
-def brr_cov(point, replicates):
-    """Standard BRR centered on full-sample estimate; no Fay adjustment."""
+def brr_covariance(point: FloatArray, replicates: FloatArray) -> FloatArray:
+    """Return (p, p) covariance from p estimates and (R, p) replicates."""
     point = np.asarray(point, dtype=float)
     replicates = np.asarray(replicates, dtype=float)
-    if replicates.ndim != 2 or replicates.shape[1:] != point.shape or len(replicates) < 2:
-        raise ValueError('Invalid BRR dimensions')
+    if (
+        point.ndim != 1
+        or replicates.ndim != 2
+        or replicates.shape[1:] != point.shape
+        or len(replicates) < 2
+    ):
+        raise ValueError("Invalid BRR dimensions")
     if not np.isfinite(point).all() or not np.isfinite(replicates).all():
-        raise ValueError('Nonfinite BRR estimate')
-    diff = replicates - point
-    return diff.T @ diff / len(diff)
+        raise ValueError("Nonfinite BRR estimate")
+    # NCES uses the full-sample estimate as center, without a Fay multiplier.
+    differences = replicates - point
+    return differences.T @ differences / len(differences)
 
 
-def fit_logit(x, y, weights, start=None, ridge=0.):
-    """Newton scoring with backtracking; raises on failed fit, never drops rows."""
-    x, y, w = map(lambda a: np.asarray(a, dtype=float), (x, y, weights))
-    if not np.isfinite(x).all() or not np.isin(y, [0,1]).all() or not np.isfinite(w).all() or (w<0).any() or w.sum()<=0:
-        raise ValueError('Invalid regression inputs')
-    w = w / w.mean()  # fixed domain size, including zero-weight rows
+def validate_weights(weights: FloatArray) -> None:
+    """Reject nonfinite, negative, or zero-total survey weights."""
+    if (
+        not np.isfinite(weights).all()
+        or (weights < 0).any()
+        or weights.sum() <= 0
+    ):
+        raise ValueError("Invalid regression weights")
+
+
+def logistic_loss(
+    coefficients: FloatArray,
+    design: FloatArray,
+    outcome: FloatArray,
+    weights: FloatArray,
+    penalty: FloatArray,
+) -> float:
+    """Evaluate the negative penalized log likelihood without log(0)."""
+    linear_predictor = design @ coefficients
+    negative_log_likelihood = np.sum(
+        weights * np.logaddexp(0, (1 - 2 * outcome) * linear_predictor)
+    )
+    ridge_loss = 0.5 * np.dot(penalty * coefficients, coefficients)
+    return float(negative_log_likelihood + ridge_loss)
+
+
+def fit_logit(
+    design: FloatArray,
+    outcome: FloatArray,
+    weights: FloatArray,
+    start: FloatArray | None = None,
+    ridge: float = 0.0,
+) -> FloatArray:
+    """Fit weighted logit: design (n, p), outcome/weights (n,), result (p,)."""
+    design = np.asarray(design, dtype=float)
+    outcome = np.asarray(outcome, dtype=float)
+    weights = np.asarray(weights, dtype=float)
+    validate_weights(weights)
+    if not np.isfinite(design).all() or not np.isin(outcome, [0, 1]).all():
+        raise ValueError("Invalid regression inputs")
     if not np.isfinite(ridge) or ridge < 0:
-        raise ValueError('Invalid ridge penalty')
-    if not np.all(x[:,0] == 1):
-        raise ValueError('Expected intercept in first design column')
-    penalty = np.full(x.shape[1], ridge, dtype=float)
-    penalty[0] = 0.  # never penalize intercept
-    if len(np.unique(y[w>0])) != 2:
-        raise ValueError('Outcome has no variation in positive-weight sample')
-    b = np.zeros(x.shape[1]) if start is None else np.array(start, dtype=float, copy=True)
-    def loss(b):
-        eta = x @ b
-        return np.sum(w * np.logaddexp(0, (1-2*y)*eta)) + .5*np.dot(penalty*b,b)
+        raise ValueError("Invalid ridge penalty")
+    if not np.all(design[:, 0] == 1):
+        raise ValueError("Expected intercept in first design column")
+    if len(np.unique(outcome[weights > 0])) != 2:
+        raise ValueError("Outcome has no variation in positive-weight sample")
+
+    # Normalize to domain n so the penalty is comparable across replicates.
+    weights = weights / weights.mean()
+    parameter_count = design.shape[1]
+    penalty = np.full(parameter_count, ridge, dtype=float)
+    penalty[0] = 0.0
+    if start is None:
+        coefficients = np.zeros(parameter_count)
+    else:
+        coefficients = np.array(start, dtype=float, copy=True)
+
     for _ in range(100):
-        eta = x @ b; p = expit(eta)
-        score = x.T @ (w*np.where(y==1,expit(-eta),-p)) - penalty*b
-        a = x.T @ ((w*p*expit(-eta))[:,None]*x) + np.diag(penalty)
-        if not np.isfinite(a).all() or np.linalg.cond(a)>1e12:
-            raise RuntimeError('Ill-conditioned Hessian; possible separation or rank deficiency')
-        delta = solve(a, score, assume_a='pos')
-        if np.max(np.abs(delta)) < 1e-8 and np.max(np.abs(score))/w.sum() < 1e-8:
-            if ridge == 0 and np.max(np.abs(b)) > 35:
-                raise RuntimeError('Possible separation: coefficient exceeds 35')
-            return b
-        old = loss(b); step=1.
-        while step>2**-25 and loss(b+step*delta)>old+1e-9:
-            step *= .5
-        if step<=2**-25:
-            raise RuntimeError('Logit line search failed')
-        b += step*delta
-    raise RuntimeError('Logit did not converge')
+        linear_predictor = design @ coefficients
+        probability = expit(linear_predictor)
+        residual = np.where(
+            outcome == 1, expit(-linear_predictor), -probability
+        )
+        score = design.T @ (weights * residual) - penalty * coefficients
+        curvature = weights * probability * expit(-linear_predictor)
+        information = design.T @ (curvature[:, None] * design)
+        information += np.diag(penalty)
+        if (
+            not np.isfinite(information).all()
+            or np.linalg.cond(information) > 1e12
+        ):
+            raise RuntimeError(
+                "Ill-conditioned Hessian; possible separation "
+                "or rank deficiency"
+            )
+
+        direction = solve(information, score, assume_a="pos")
+        converged = (
+            np.max(np.abs(direction)) < 1e-8
+            and np.max(np.abs(score)) / weights.sum() < 1e-8
+        )
+        if converged:
+            if ridge == 0 and np.max(np.abs(coefficients)) > 35:
+                raise RuntimeError(
+                    "Possible separation: coefficient exceeds 35"
+                )
+            return coefficients
+
+        old_loss = logistic_loss(
+            coefficients, design, outcome, weights, penalty
+        )
+        step = 1.0
+        # Backtracking avoids Newton steps that increase the objective.
+        while step > 2**-25:
+            candidate = coefficients + step * direction
+            new_loss = logistic_loss(
+                candidate, design, outcome, weights, penalty
+            )
+            if new_loss <= old_loss + 1e-9:
+                break
+            step *= 0.5
+        if step <= 2**-25:
+            raise RuntimeError("Logit line search failed")
+        coefficients += step * direction
+
+    raise RuntimeError("Logit did not converge")
 
 
-def fit_lpm(x,y,w,start=None):
-    w=np.asarray(w,dtype=float)
-    if not np.isfinite(w).all() or (w<0).any() or w.sum()<=0:
-        raise ValueError('Invalid regression weights')
-    w=w/w.mean()
-    a=x.T@(w[:,None]*x)
-    if np.linalg.cond(a)>1e12:
-        raise RuntimeError('Rank deficient or ill-conditioned LPM')
-    return solve(a,x.T@(w*y),assume_a='pos')
+def fit_lpm(
+    design: FloatArray, outcome: FloatArray, weights: FloatArray
+) -> FloatArray:
+    """Fit weighted least squares: (n, p) design, p coefficients."""
+    weights = np.asarray(weights, dtype=float)
+    validate_weights(weights)
+    weights = weights / weights.mean()
+    information = design.T @ (weights[:, None] * design)
+    if np.linalg.cond(information) > 1e12:
+        raise RuntimeError("Rank deficient or ill-conditioned LPM")
+    return solve(information, design.T @ (weights * outcome), assume_a="pos")
 
 
-def interval(point, se):
-    z=norm.ppf(.975)
-    return point-z*se, point+z*se
+def confidence_interval(
+    point: float | FloatArray, standard_error: float | FloatArray
+) -> tuple[float | FloatArray, float | FloatArray]:
+    """Return normal-reference, pointwise 95% interval bounds."""
+    critical_value = norm.ppf(0.975)
+    lower = point - critical_value * standard_error
+    upper = point + critical_value * standard_error
+    return lower, upper
 
 
-def summarize(point, replicates):
-    se=np.sqrt(np.maximum(np.diag(brr_cov(point,replicates)),0))
-    lo,hi=interval(point,se)
-    return se,lo,hi
+def summarize_brr(
+    point: FloatArray, replicates: FloatArray
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Return standard errors and 95% intervals from paired replicates."""
+    covariance = brr_covariance(point, replicates)
+    standard_error = np.sqrt(np.maximum(np.diag(covariance), 0))
+    lower, upper = confidence_interval(point, standard_error)
+    return standard_error, lower, upper
 
 
-def estimate(d, rhs, outcome, weight, repcols, scenarios, family='logit', ridge=0.):
-    """Refit every replicate and re-average predictions using that replicate's weights.
+def build_scenario_designs(
+    students: pd.DataFrame,
+    design_info: patsy.DesignInfo,
+    scenarios: Sequence[Scenario],
+) -> FloatArray:
+    """Return (scenarios, students, coefficients) using the fitted coding."""
+    designs = []
+    for _, assignments in scenarios:
+        scenario_students = students.assign(**assignments)
+        matrices = patsy.build_design_matrices(
+            [design_info], scenario_students
+        )
+        matrix = matrices[0]
+        designs.append(np.asarray(matrix))
+    return np.stack(designs)
 
-    Scenarios are (label, assignments). Contrasts always compare quintiles 5 and 1
-    within a scenario group. No silent replicate omissions or coefficient-only SEs.
-    """
-    xdf=patsy.dmatrix(rhs,d,return_type='dataframe',NA_action='raise')
-    x=np.asarray(xdf,dtype=float); y=d[outcome].to_numpy(float)
-    if np.linalg.matrix_rank(x)!=x.shape[1]:
-        raise ValueError(f'Rank-deficient design: {rhs}')
-    w=d[[weight,*repcols]].to_numpy(float).T
-    if not np.isfinite(w).all() or (w<0).any() or (w.sum(axis=1)<=0).any():
-        raise ValueError('Invalid full or replicate weights')
-    if (w[0]<=0).any():
-        raise ValueError('Full weights must be positive within analysis sample')
-    # Store designs in fixed order; calculate all scenario predictions at once.
-    scenario_x=np.stack([np.asarray(patsy.build_design_matrices([xdf.design_info],d.assign(**a))[0]) for _,a in scenarios])
-    if family not in ('logit','linear') or (family=='linear' and ridge!=0):
-        raise ValueError('Invalid estimator/penalty combination')
-    fitter=(lambda x,y,w,start=None: fit_logit(x,y,w,start=start,ridge=ridge)) if family=='logit' else fit_lpm
-    pred=expit if family=='logit' else lambda x:x
-    def predictions(b, wi):
-        return np.average(pred(scenario_x@b),axis=1,weights=wi)
-    b=fitter(x,y,w[0]); p=predictions(b,w[0]); bs=[]; ps=[]
-    for j,wi in enumerate(w[1:],1):
+
+def standardized_probabilities(
+    scenario_designs: FloatArray,
+    coefficients: FloatArray,
+    weights: FloatArray,
+    family: str,
+) -> FloatArray:
+    """Average predictions over students, returning one value per scenario."""
+    predictions = scenario_designs @ coefficients
+    if family == "logit":
+        predictions = expit(predictions)
+    return np.average(predictions, axis=1, weights=weights)
+
+
+def fit_model(
+    design: FloatArray,
+    outcome: FloatArray,
+    weights: FloatArray,
+    family: str,
+    ridge: float,
+    start: FloatArray | None = None,
+) -> FloatArray:
+    """Dispatch to the same estimator for full and replicate weights."""
+    if family == "logit":
+        return fit_logit(design, outcome, weights, start=start, ridge=ridge)
+    if family == "linear" and ridge == 0:
+        return fit_lpm(design, outcome, weights)
+    raise ValueError("Invalid estimator/penalty combination")
+
+
+def fit_survey_replicates(
+    design: FloatArray,
+    outcome: FloatArray,
+    weight_matrix: FloatArray,
+    scenario_designs: FloatArray,
+    formula: str,
+    family: str,
+    ridge: float,
+) -> tuple[FloatArray, FloatArray]:
+    """Return coefficients (R+1,p) and margins (R+1,s), full sample first."""
+    full_coefficients = fit_model(
+        design, outcome, weight_matrix[0], family, ridge
+    )
+    coefficients = [full_coefficients]
+    margins = [standardized_probabilities(
+        scenario_designs, full_coefficients, weight_matrix[0], family
+    )]
+    for replicate_index, weights in enumerate(weight_matrix[1:], start=1):
         try:
-            br=fitter(x,y,wi,start=b)
-            bs.append(br); ps.append(predictions(br,wi))
+            fitted = fit_model(
+                design, outcome, weights, family, ridge,
+                start=full_coefficients
+            )
+            coefficients.append(fitted)
+            margins.append(standardized_probabilities(
+                scenario_designs, fitted, weights, family
+            ))
         except Exception as exc:
-            raise RuntimeError(f'BRR replicate {j} failed for {rhs}: {exc}') from exc
-    bs=np.asarray(bs); ps=np.asarray(ps)
-    se,lo,hi=summarize(b,bs)
-    with np.errstate(divide='ignore',invalid='ignore'):
-        pval=2*norm.sf(np.abs(b/se))
-    # Penalized slopes are not ordinary MLE Wald tests; focus on margins.
-    if ridge>0: pval=np.full_like(b,np.nan)
-    coefficients=pd.DataFrame(dict(term=xdf.columns,estimate=b,std_error=se,ci_low=lo,ci_high=hi,p_normal=pval))
-    se,lo,hi=summarize(p,ps)
-    margins=pd.DataFrame([dict(scenario=s,**a) for s,a in scenarios]).assign(probability=p,std_error=se,ci_low=lo,ci_high=hi)
-    gaps=[]
-    for label in dict.fromkeys(s for s,_ in scenarios):
-        i,j=[next(k for k,(s,a) in enumerate(scenarios) if s==label and a['ses']==q) for q in [1,5]]
-        g=p[j]-p[i]; gr=ps[:,j]-ps[:,i]; gs=np.sqrt(np.mean((gr-g)**2)); gl,gh=interval(g,gs)
-        gaps.append(dict(scenario=label,gap_5_minus_1=g,std_error=gs,ci_low=gl,ci_high=gh))
-    return coefficients,margins,pd.DataFrame(gaps),dict(n=len(d),weight_sum=float(w[0].sum()),replicates=len(repcols),family=family,estimator='ridge_logit' if ridge>0 else family,ridge_lambda=ridge,rhs=rhs,outcome=outcome)
+            raise RuntimeError(
+                f"BRR replicate {replicate_index} failed for {formula}: {exc}"
+            ) from exc
+    return np.asarray(coefficients), np.asarray(margins)
+
+
+def coefficient_table(
+    terms: Sequence[str], estimates: FloatArray, ridge: float
+) -> pd.DataFrame:
+    """Summarize full-sample coefficients and BRR sampling uncertainty."""
+    point = estimates[0]
+    standard_error, lower, upper = summarize_brr(point, estimates[1:])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        p_values = 2 * norm.sf(np.abs(point / standard_error))
+    # Penalized coefficients are not ordinary maximum-likelihood Wald tests.
+    if ridge > 0:
+        p_values = np.full_like(point, np.nan)
+    return pd.DataFrame({
+        "term": terms, "estimate": point, "std_error": standard_error,
+        "ci_low": lower, "ci_high": upper, "p_normal": p_values,
+    })
+
+
+def margin_table(
+    scenarios: Sequence[Scenario], estimates: FloatArray
+) -> pd.DataFrame:
+    """Report weighted scenario probabilities and their BRR uncertainty."""
+    standard_error, lower, upper = summarize_brr(estimates[0], estimates[1:])
+    records = [dict(scenario=label, **values) for label, values in scenarios]
+    return pd.DataFrame(records).assign(
+        probability=estimates[0], std_error=standard_error,
+        ci_low=lower, ci_high=upper,
+    )
+
+
+def gap_table(
+    scenarios: Sequence[Scenario], estimates: FloatArray
+) -> pd.DataFrame:
+    """Report Q5−Q1 probability contrasts using paired BRR differences."""
+    groups = dict.fromkeys(label for label, _ in scenarios)
+    records = []
+    for label in groups:
+        indices = {
+            values["ses"]: index
+            for index, (group, values) in enumerate(scenarios)
+            if group == label
+        }
+        differences = estimates[:, indices[5]] - estimates[:, indices[1]]
+        gap = differences[0]
+        standard_error = np.sqrt(np.mean((differences[1:] - gap) ** 2))
+        lower, upper = confidence_interval(gap, standard_error)
+        records.append({
+            "scenario": label, "gap_5_minus_1": gap,
+            "std_error": standard_error, "ci_low": lower, "ci_high": upper,
+        })
+    return pd.DataFrame(records)
+
+
+def estimate(
+    students: pd.DataFrame,
+    formula: str,
+    outcome: str,
+    weight_column: str,
+    replicate_columns: Sequence[str],
+    scenarios: Sequence[Scenario],
+    family: str = "logit",
+    ridge: float = 0.0,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, object]]:
+    """Fit all survey weights and return aggregate estimates and metadata."""
+    design_frame = patsy.dmatrix(
+        formula, students, return_type="dataframe", NA_action="raise"
+    )
+    design = np.asarray(design_frame, dtype=float)
+    outcome_values = students[outcome].to_numpy(float)
+    if np.linalg.matrix_rank(design) != design.shape[1]:
+        raise ValueError(f"Rank-deficient design: {formula}")
+
+    weight_columns = [weight_column, *replicate_columns]
+    weight_matrix = students[weight_columns].to_numpy(float).T
+    if (
+        not np.isfinite(weight_matrix).all()
+        or (weight_matrix < 0).any()
+        or (weight_matrix.sum(axis=1) <= 0).any()
+    ):
+        raise ValueError("Invalid full or replicate weights")
+    if (weight_matrix[0] <= 0).any():
+        raise ValueError("Full weights must be positive in the sample")
+
+    scenario_designs = build_scenario_designs(
+        students, design_frame.design_info, scenarios
+    )
+    coefficients, margins = fit_survey_replicates(
+        design, outcome_values, weight_matrix, scenario_designs, formula,
+        family, ridge
+    )
+    summary = {
+        "n": len(students), "weight_sum": float(weight_matrix[0].sum()),
+        "replicates": len(replicate_columns), "family": family,
+        "estimator": "ridge_logit" if ridge > 0 else family,
+        "ridge_lambda": ridge, "rhs": formula, "outcome": outcome,
+    }
+    return (
+        coefficient_table(design_frame.columns, coefficients, ridge),
+        margin_table(scenarios, margins),
+        gap_table(scenarios, margins),
+        summary,
+    )

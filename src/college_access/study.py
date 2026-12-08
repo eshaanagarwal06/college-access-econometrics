@@ -1,165 +1,352 @@
-"""Standalone HSLS:09 selective-college study; aggregate output only."""
+"""Run the standalone HSLS study and write aggregate research outputs."""
+
 import argparse
 import hashlib
 import importlib.metadata
 import json
 import platform
 from pathlib import Path
+from typing import Sequence
+
 import numpy as np
 import pandas as pd
-from .study_models import estimate, interval
 
-BASE='W4W1STU'
-PANEL='W4W1W2W3STU'
-ALTERNATIVE='W4STUDENT'
-WEIGHTS=[BASE,PANEL,ALTERNATIVE]
-RIDGE=0.16
-RIDGE_SENSITIVITY=(0.04,0.64)
-FIELDS=['STU_ID','X1SESQ5','X2SESQ5','X4PS1SELECT','S4EVRATNDCLG',
-        'X1SEX','X1RACE','X1CONTROL','X1LOCALE','X1DUALLANG','X1TXMTSCOR','X1STUEDEXPCT','X3TGPATOT']
-CODES={'X1SESQ5':range(1,6),'X2SESQ5':range(1,6),'X4PS1SELECT':range(1,7),
-       'S4EVRATNDCLG':[0,1],'X1SEX':[1,2],'X1RACE':range(1,9),'X1CONTROL':[1,2,3],
-       'X1LOCALE':range(1,5),'X1DUALLANG':[1,2,3],'X1STUEDEXPCT':range(1,12)}
-COVARS=['sex','race','sector','locale','language','math10','expectation']
-SES='C(ses, Treatment(reference=1))'
-DEM='C(sex, Treatment(reference=1)) + C(race, Treatment(reference=8)) + C(language, Treatment(reference=1))'
-SCHOOL='C(sector, Treatment(reference=1)) + C(locale, Treatment(reference=1))'
-ACADEMIC='math10 + C(expectation, Treatment(reference=2))'
-CORE=f'{SES} + {DEM} + {SCHOOL} + {ACADEMIC}'
+from .data import (
+    BASE_WEIGHT, FOLLOWUP_WEIGHT, PANEL_WEIGHT, PRIMARY_COVARIATES,
+    REPLICATE_COUNT, load_student_data, positive_weight_mask,
+    prepare_student_data, replicate_columns, select_analysis_sample,
+)
+from .study_models import Scenario, confidence_interval, estimate
 
-
-def repcols(weight):
-    return [f'{weight}{i:03d}' for i in range(1,201)]
-
-
-def load(path):
-    return pd.read_stata(path,columns=FIELDS+[c for w in WEIGHTS for c in [w,*repcols(w)]],convert_categoricals=False)
-
-
-def prepare(raw):
-    d=raw.copy()
-    if d.STU_ID.isna().any() or d.STU_ID.duplicated().any():
-        raise ValueError('Student identifiers must be unique and nonmissing')
-    for c,allowed in CODES.items():
-        x=pd.to_numeric(d[c],errors='raise')
-        unexpected=x[x.notna() & x.ge(0) & ~x.isin(allowed)]
-        if len(unexpected): raise ValueError(f'Unexpected valid code for {c}: {sorted(unexpected.unique())}')
-        d[c]=x.where(x.isin(allowed))
-    # Negative math codes are documented nonresponse; score is already standardized by NCES.
-    math=pd.to_numeric(d.X1TXMTSCOR,errors='raise')
-    d['math10']=math.where(math>=0)/10
-    gpa=pd.to_numeric(d.X3TGPATOT,errors='raise')
-    if (gpa>4).any(): raise ValueError('GPA exceeds four')
-    d['gpa']=gpa.where(gpa.between(0,4))
-    d['gpa_centered']=d.gpa-3
-    d['ses']=d.X1SESQ5
-    d['ses_later']=d.X2SESQ5
-    d['sex']=d.X1SEX; d['race']=d.X1RACE
-    # Predefined pooling by survey meaning, not by observed outcomes.
-    d['sector']=d.X1CONTROL.map({1:1,2:2,3:2})
-    d['locale']=d.X1LOCALE
-    d['language']=d.X1DUALLANG.map({1:1,2:2,3:2})
-    d['expectation']=d.X1STUEDEXPCT.map({1:1,2:1,3:1,4:1,5:2,6:2,7:3,8:3,9:3,10:3,11:4})
-    # Code 4 = unclassified four-year: do not call it known nonselective in primary analysis.
-    d['selective']=d.X4PS1SELECT.map({1:1,2:0,3:0,5:0,6:0})
-    d['selective_including_unclassified']=d.X4PS1SELECT.map({1:1,2:0,3:0,4:0,5:0,6:0})
-    d['participation']=d.S4EVRATNDCLG
-    return d
+RIDGE = 0.16
+RIDGE_SENSITIVITY = (0.04, 0.64)
+GPA_GRID = (2.5, 3.0, 3.5, 4.0)
+SES_FORMULA = "C(ses, Treatment(reference=1))"
+DEMOGRAPHIC_FORMULA = (
+    "C(sex, Treatment(reference=1)) + C(race, Treatment(reference=8))"
+    " + C(language, Treatment(reference=1))"
+)
+SCHOOL_FORMULA = (
+    "C(sector, Treatment(reference=1)) + C(locale, Treatment(reference=1))"
+)
+ACADEMIC_FORMULA = "math10 + C(expectation, Treatment(reference=2))"
+DEMOGRAPHIC_MODEL = f"{SES_FORMULA} + {DEMOGRAPHIC_FORMULA}"
+SCHOOL_MODEL = f"{DEMOGRAPHIC_MODEL} + {SCHOOL_FORMULA}"
+FULL_MODEL = f"{SCHOOL_MODEL} + {ACADEMIC_FORMULA}"
+PRIMARY_MODELS = (
+    ("M1_SES", SES_FORMULA),
+    ("M2_demographics", DEMOGRAPHIC_MODEL),
+    ("M3_school", SCHOOL_MODEL),
+    ("M4_preparation", FULL_MODEL),
+)
+OUTPUT_TABLES = (
+    "coefficients", "predictive_margins", "ses_gaps", "model_summary",
+    "sample_flow", "observed_rates", "missingness", "gpa_support",
+)
+Records = list[dict[str, object]]
+Results = dict[str, Records]
 
 
-def get_sample(d,weight,outcome,covars,extra=()):
-    eligible=d.loc[np.isfinite(d[weight]) & d[weight].gt(0)]
-    observed=eligible.dropna(subset=['ses',outcome]); sample=observed.dropna(subset=[*covars,*extra]).copy()
-    if not len(sample): raise ValueError(f'Empty sample: {weight}/{outcome}')
-    return sample,[('raw',len(d)),('positive_weight',len(eligible)),('observed_ses_and_outcome',len(observed)),('complete_covariates',len(sample))]
+def prediction_scenarios(
+    gpa_values: Sequence[float] | None = None
+) -> list[Scenario]:
+    """Construct SES quintile scenarios, optionally at each specified GPA."""
+    if gpa_values is None:
+        return [("overall", {"ses": quintile}) for quintile in range(1, 6)]
+    scenarios = []
+    for gpa in gpa_values:
+        for quintile in range(1, 6):
+            scenarios.append((f"GPA {gpa:.1f}", {
+                "ses": quintile, "gpa_centered": gpa - 3,
+            }))
+    return scenarios
 
 
-def scenarios(gpas=None):
-    if gpas is None: return [('overall',{'ses':q}) for q in range(1,6)]
-    return [(f'GPA {g:.1f}',{'ses':q,'gpa_centered':g-3}) for g in gpas for q in range(1,6)]
+def observed_rates(
+    students: pd.DataFrame, weight_column: str, outcome: str, label: str
+) -> Records:
+    """Calculate direct weighted outcome rates by SES with BRR intervals."""
+    records = []
+    columns = [weight_column, *replicate_columns(weight_column)]
+    for quintile, group in students.groupby("ses"):
+        weights = group[columns].to_numpy(float).T
+        outcome_values = group[outcome].to_numpy(float)
+        if (
+            not np.isfinite(weights).all()
+            or (weights < 0).any()
+            or (weights.sum(axis=1) <= 0).any()
+        ):
+            raise ValueError("Invalid rate weights")
+        probabilities = (weights @ outcome_values) / weights.sum(axis=1)
+        point = probabilities[0]
+        standard_error = np.sqrt(np.mean((probabilities[1:] - point) ** 2))
+        lower, upper = confidence_interval(point, standard_error)
+        records.append({
+            "analysis": label, "ses": int(quintile), "n": len(group),
+            "probability": point, "std_error": standard_error,
+            "ci_low": lower, "ci_high": upper,
+        })
+    return records
 
 
-def observed_rates(d,weight,outcome,label):
-    rows=[]
-    for q,g in d.groupby('ses'):
-        w=g[[weight,*repcols(weight)]].to_numpy(float).T; y=g[outcome].to_numpy(float)
-        if not np.isfinite(w).all() or (w<0).any() or (w.sum(axis=1)<=0).any(): raise ValueError('Invalid rate weights')
-        p=(w@y)/w.sum(axis=1); se=np.sqrt(np.mean((p[1:]-p[0])**2)); lo,hi=interval(p[0],se)
-        rows.append(dict(analysis=label,ses=int(q),n=len(g),probability=p[0],std_error=se,ci_low=lo,ci_high=hi))
-    return rows
+def gpa_support(students: pd.DataFrame) -> Records:
+    """Count observations within 0.25 GPA points of each scenario."""
+    records = []
+    for quintile, group in students.groupby("ses"):
+        for gpa in GPA_GRID:
+            nearby = group.loc[group["gpa"].between(gpa - 0.25, gpa + 0.25)]
+            records.append({
+                "ses": int(quintile), "gpa": gpa, "n": len(nearby),
+                "weight_sum": nearby[PANEL_WEIGHT].sum(),
+            })
+    return records
 
 
-def run(raw,out):
-    out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    d=prepare(raw); tables={k:[] for k in ['coefficients','predictive_margins','ses_gaps','model_summary','sample_flow','observed_rates','missingness','gpa_support']}
-    def sample(label,weight,outcome,covars=COVARS,extra=()):
-        s,flow=get_sample(d,weight,outcome,covars,extra)
-        tables['sample_flow'].extend(dict(analysis=label,weight=weight,stage=a,n=n) for a,n in flow)
-        return s
-    def model(name,s,rhs,weight,outcome='selective',family='logit',grid=None,ridge=None):
-        penalty = (RIDGE if family=='logit' else 0.) if ridge is None else ridge
-        print(f'Estimating {name} ({len(s):,} observations, 200 BRR replicates, lambda={penalty:g})',flush=True)
-        c,m,g,info=estimate(s,rhs,outcome,weight,repcols(weight),scenarios(grid),family,ridge=penalty)
-        for key,t in [('coefficients',c),('predictive_margins',m),('ses_gaps',g)]:
-            tables[key].extend(t.assign(model=name,weight=weight).to_dict('records'))
-        tables['model_summary'].append(dict(model=name,weight=weight,**info))
-    main=sample('primary',BASE,'selective')
-    for name,rhs in [('M1_SES',SES),('M2_demographics',f'{SES} + {DEM}'),('M3_school',f'{SES} + {DEM} + {SCHOOL}'),('M4_preparation',CORE)]:
-        model(name,main,rhs,BASE)
-    model('S1_LPM',main,CORE,BASE,family='linear')
+def missingness_by_ses(students: pd.DataFrame) -> Records:
+    """Describe missing or excluded fields within the baseline domain."""
+    eligible = students.loc[
+        positive_weight_mask(students, BASE_WEIGHT) & students["ses"].notna()
+    ]
+    fields = [
+        "X4PS1SELECT", "selective", "participation", *PRIMARY_COVARIATES,
+        "gpa", "ses_later",
+    ]
+    records = []
+    for quintile, group in eligible.groupby("ses"):
+        for field in fields:
+            missing = group[field].isna()
+            missing_rate = np.average(missing, weights=group[BASE_WEIGHT])
+            records.append({
+                "ses": int(quintile), "variable": field, "n": len(group),
+                "missing_n": int(missing.sum()),
+                "weighted_missing_rate": missing_rate,
+            })
+    return records
+
+
+def record_sample(
+    results: Results,
+    students: pd.DataFrame,
+    label: str,
+    weight_column: str,
+    outcome: str,
+    covariates: Sequence[str] = PRIMARY_COVARIATES,
+    extra_fields: Sequence[str] = (),
+) -> pd.DataFrame:
+    """Select a study domain and append its sample-flow records."""
+    sample, flow = select_analysis_sample(
+        students, weight_column, outcome, covariates, extra_fields
+    )
+    for stage, count in flow:
+        results["sample_flow"].append({
+            "analysis": label, "weight": weight_column,
+            "stage": stage, "n": count,
+        })
+    return sample
+
+
+def record_model(
+    results: Results,
+    name: str,
+    sample: pd.DataFrame,
+    formula: str,
+    weight_column: str,
+    outcome: str = "selective",
+    family: str = "logit",
+    gpa_values: Sequence[float] | None = None,
+    ridge: float | None = None,
+) -> None:
+    """Estimate one specification and append its aggregate output tables."""
+    if ridge is None:
+        ridge = RIDGE if family == "logit" else 0.0
+    print(
+        f"Estimating {name} ({len(sample):,} observations, "
+        f"{REPLICATE_COUNT} BRR replicates, lambda={ridge:g})",
+        flush=True,
+    )
+    coefficients, margins, gaps, summary = estimate(
+        sample, formula, outcome, weight_column,
+        replicate_columns(weight_column),
+        prediction_scenarios(gpa_values), family, ridge=ridge,
+    )
+    model_tables = {
+        "coefficients": coefficients,
+        "predictive_margins": margins,
+        "ses_gaps": gaps,
+    }
+    for table_name, table in model_tables.items():
+        labeled_table = table.assign(model=name, weight=weight_column)
+        records = labeled_table.to_dict("records")
+        results[table_name].extend(records)
+    results["model_summary"].append(
+        dict(model=name, weight=weight_column, **summary)
+    )
+
+
+def run_primary_models(
+    results: Results, students: pd.DataFrame
+) -> pd.DataFrame:
+    """Fit nested primary models and same-sample estimator sensitivities."""
+    primary = record_sample(
+        results, students, "primary", BASE_WEIGHT, "selective"
+    )
+    for name, formula in PRIMARY_MODELS:
+        record_model(results, name, primary, formula, BASE_WEIGHT)
+    record_model(
+        results, "S1_LPM", primary, FULL_MODEL, BASE_WEIGHT, family="linear"
+    )
     for penalty in RIDGE_SENSITIVITY:
-        model(f'S5_ridge_{penalty:g}',main,CORE,BASE,ridge=penalty)
-    # Include unclassified four-year colleges as not confirmed highly selective, alternative definition.
-    alt=sample('unclassified_included',BASE,'selective_including_unclassified')
-    model('S2_unclassified_included',alt,CORE,BASE,'selective_including_unclassified')
-    # Weight sensitivity on common positive-weight support, no sample switching between fits.
-    common=main.loc[main[ALTERNATIVE].gt(0)&np.isfinite(main[ALTERNATIVE])].copy()
-    model('S3_common_BASE_weight',common,CORE,BASE)
-    model('S4_common_F2_weight',common,CORE,ALTERNATIVE)
-    # GPA is a transcript measure. PANEL covers student survey rounds, not transcript nonresponse.
-    # These models are exploratory conditional complete-case estimates, not nationally representative GPA effects.
-    ext=sample('GPA_and_later_SES',PANEL,'selective',extra=['gpa','ses_later'])
-    model('E1_GPA_sample_baseline',ext,CORE,PANEL)
-    model('E2_GPA_adjusted',ext,CORE+' + gpa_centered',PANEL)
-    model('E3_GPA_interaction',ext,CORE.replace(SES,SES+' * gpa_centered',1),PANEL,grid=[2.5,3.,3.5,4.])
-    model('E4_later_SES',ext.assign(ses=ext.ses_later),CORE+' + gpa_centered',PANEL)
-    for q,g in ext.groupby('ses'):
-        for x in [2.5,3.,3.5,4.]:
-            h=g.loc[g.gpa.between(x-.25,x+.25)]
-            tables['gpa_support'].append(dict(ses=int(q),gpa=x,n=len(h),weight_sum=h[PANEL].sum()))
-    # Participation is a separate February 2016 survey outcome, not inferred from missing selectivity.
-    part=sample('participation',BASE,'participation',covars=[])
-    tables['observed_rates'].extend(observed_rates(part,BASE,'participation','ever_attended_by_Feb2016'))
-    rawsel=sample('selectivity_observed',BASE,'selective',covars=[])
-    tables['observed_rates'].extend(observed_rates(rawsel,BASE,'selective','classified_first_destination'))
-    tables['observed_rates'].extend(observed_rates(main,BASE,'selective','primary_complete_case'))
-    eligible=d.loc[np.isfinite(d[BASE]) & d[BASE].gt(0) & d.ses.notna()]
-    for q,g in eligible.groupby('ses'):
-        for c in ['X4PS1SELECT','selective','participation',*COVARS,'gpa','ses_later']:
-            miss=g[c].isna(); tables['missingness'].append(dict(ses=int(q),variable=c,n=len(g),missing_n=int(miss.sum()),weighted_missing_rate=np.average(miss,weights=g[BASE])))
-    for key,records in tables.items(): pd.DataFrame(records).to_csv(out/f'{key}.csv',index=False)
-    return {key:len(rows) for key,rows in tables.items()}
+        record_model(
+            results, f"S5_ridge_{penalty:g}", primary, FULL_MODEL, BASE_WEIGHT,
+            ridge=penalty,
+        )
+    return primary
 
 
-def sha256(path):
-    h=hashlib.sha256()
-    with open(path,'rb') as f:
-        for chunk in iter(lambda:f.read(8*1024*1024),b''): h.update(chunk)
-    return h.hexdigest()
+def run_sensitivity_models(
+    results: Results, students: pd.DataFrame, primary: pd.DataFrame
+) -> None:
+    """Check alternate outcome definitions and common-sample weights."""
+    inclusive = record_sample(
+        results, students, "unclassified_included", BASE_WEIGHT,
+        "selective_including_unclassified",
+    )
+    record_model(
+        results, "S2_unclassified_included", inclusive, FULL_MODEL,
+        BASE_WEIGHT,
+        outcome="selective_including_unclassified",
+    )
+    common = primary.loc[positive_weight_mask(primary, FOLLOWUP_WEIGHT)].copy()
+    record_model(
+        results, "S3_common_BASE_weight", common, FULL_MODEL, BASE_WEIGHT
+    )
+    record_model(
+        results, "S4_common_F2_weight", common, FULL_MODEL, FOLLOWUP_WEIGHT
+    )
 
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--input',type=Path,required=True);p.add_argument('--out',type=Path,default=Path('results/study'))
-    a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
-    # Avoid mixing old successful outputs with failed runs.
-    if any(a.out.iterdir()): raise SystemExit(f'Output directory must be empty: {a.out}')
-    meta=dict(status='running',input_file=a.input.name,input_sha256=sha256(a.input),python=platform.python_version(),packages={x:importlib.metadata.version(x) for x in ['numpy','pandas','scipy','patsy']},brr={'replicates':200,'scale':1/200,'center':'full estimate'},ridge={'lambda':RIDGE,'sensitivity':list(RIDGE_SENSITIVITY),'weight_normalization':'sum equals fixed domain n','intercept_penalized':False},code_sha256={name:sha256(Path(__file__).with_name(name)) for name in ['study.py','study_models.py']})
-    manifest=a.out/'manifest.json';manifest.write_text(json.dumps(meta,indent=2)+'\n')
+def run_gpa_models(results: Results, students: pd.DataFrame) -> None:
+    """Fit exploratory GPA and later-SES models on a fixed sample."""
+    # The panel weight adjusts survey response, not transcript response.
+    sample = record_sample(
+        results, students, "GPA_and_later_SES", PANEL_WEIGHT, "selective",
+        extra_fields=("gpa", "ses_later"),
+    )
+    gpa_formula = FULL_MODEL + " + gpa_centered"
+    interaction = FULL_MODEL.replace(
+        SES_FORMULA, SES_FORMULA + " * gpa_centered", 1
+    )
+    record_model(
+        results, "E1_GPA_sample_baseline", sample, FULL_MODEL, PANEL_WEIGHT
+    )
+    record_model(results, "E2_GPA_adjusted", sample, gpa_formula, PANEL_WEIGHT)
+    record_model(
+        results, "E3_GPA_interaction", sample, interaction, PANEL_WEIGHT,
+        gpa_values=GPA_GRID,
+    )
+    later_ses = sample.assign(ses=sample["ses_later"])
+    record_model(results, "E4_later_SES", later_ses, gpa_formula, PANEL_WEIGHT)
+    results["gpa_support"].extend(gpa_support(sample))
+
+
+def run_descriptive_analysis(
+    results: Results, students: pd.DataFrame, primary: pd.DataFrame
+) -> None:
+    """Report participation separately from destination selectivity."""
+    participation = record_sample(
+        results, students, "participation", BASE_WEIGHT, "participation",
+        covariates=(),
+    )
+    observed = record_sample(
+        results, students, "selectivity_observed", BASE_WEIGHT, "selective",
+        covariates=(),
+    )
+    results["observed_rates"].extend(observed_rates(
+        participation, BASE_WEIGHT, "participation", "ever_attended_by_Feb2016"
+    ))
+    results["observed_rates"].extend(observed_rates(
+        observed, BASE_WEIGHT, "selective", "classified_first_destination"
+    ))
+    results["observed_rates"].extend(observed_rates(
+        primary, BASE_WEIGHT, "selective", "primary_complete_case"
+    ))
+    results["missingness"].extend(missingness_by_ses(students))
+
+
+def run(raw: pd.DataFrame, output_directory: Path) -> dict[str, int]:
+    """Execute all specifications and save aggregate tables and row counts."""
+    output_directory = Path(output_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    students = prepare_student_data(raw)
+    results: Results = {name: [] for name in OUTPUT_TABLES}
+    primary = run_primary_models(results, students)
+    run_sensitivity_models(results, students, primary)
+    run_gpa_models(results, students)
+    run_descriptive_analysis(results, students, primary)
+    for name, records in results.items():
+        output_path = output_directory / f"{name}.csv"
+        pd.DataFrame(records).to_csv(output_path, index=False)
+    return {name: len(records) for name, records in results.items()}
+
+
+def sha256(path: Path) -> str:
+    """Fingerprint a file without loading it entirely into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_manifest(input_path: Path) -> dict[str, object]:
+    """Record input and code hashes, versions and statistical settings."""
+    source_directory = Path(__file__).parent
+    package_versions = {
+        name: importlib.metadata.version(name)
+        for name in ("numpy", "pandas", "scipy", "patsy")
+    }
+    code_hashes = {
+        path.name: sha256(path)
+        for path in sorted(source_directory.glob("*.py"))
+    }
+    return {
+        "status": "running", "input_file": input_path.name,
+        "input_sha256": sha256(input_path),
+        "python": platform.python_version(),
+        "packages": package_versions,
+        "brr": {"replicates": REPLICATE_COUNT, "scale": 1 / REPLICATE_COUNT,
+                "center": "full estimate"},
+        "ridge": {"lambda": RIDGE, "sensitivity": list(RIDGE_SENSITIVITY),
+                  "weight_normalization": "sum equals fixed domain n",
+                  "intercept_penalized": False},
+        "code_sha256": code_hashes,
+    }
+
+
+def main() -> None:
+    """Run the command-line study and record its status in the manifest."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--out", type=Path, default=Path("results/current"))
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    # A fresh directory prevents stale outputs from mixing with current ones.
+    if any(args.out.iterdir()):
+        raise SystemExit(f"Output directory must be empty: {args.out}")
+    metadata = build_manifest(args.input)
+    manifest_path = args.out / "manifest.json"
+    manifest_path.write_text(json.dumps(metadata, indent=2) + "\n")
     try:
-        meta['output_rows']=run(load(a.input),a.out);meta['status']='complete'
+        metadata["output_rows"] = run(load_student_data(args.input), args.out)
+        metadata["status"] = "complete"
     except Exception as exc:
-        meta['status']='failed';meta['error']=str(exc);raise
-    finally:manifest.write_text(json.dumps(meta,indent=2)+'\n')
-    print(f'Study outputs: {a.out}')
+        metadata["status"] = "failed"
+        metadata["error"] = str(exc)
+        raise
+    finally:
+        manifest_path.write_text(json.dumps(metadata, indent=2) + "\n")
+    print(f"Study outputs: {args.out}")
 
-if __name__=='__main__':main()
+
+if __name__ == "__main__":
+    main()

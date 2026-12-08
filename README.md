@@ -1,37 +1,63 @@
 # Socioeconomic Inequality and Access to Selective Higher Education
 
-An observational study of college enrollment destinations and educational opportunity using the NCES High School Longitudinal Study of 2009 (HSLS:09). All analysis uses Python and public-use survey data. Empirical results are pending validation.
+An observational study of educational opportunity using public-use data from the NCES High School Longitudinal Study of 2009 (HSLS:09).
 
-## Research questions
+## Research question
 
-How does ninth-grade socioeconomic status relate to highly selective four-year college enrollment among students with observed postsecondary destinations? How do these disparities vary with educational preparation and school context? How sensitive are the estimates to alternative survey weights, definitions of selectivity, and socioeconomic measurement?
+How does ninth-grade socioeconomic status relate to enrollment at highly selective four-year colleges among students with observed postsecondary destinations? How do these disparities vary after accounting for demographics, school environment and academic preparation? College participation is analyzed separately.
 
-See [analysis plan](docs/analysis_plan.md) for the estimands, outcome definitions, covariate groups, inference, limitations, and planned extensions. The analysis is observational, not a causal estimate of admissions or the impact of socioeconomic status.
+The study estimates weighted probabilities and contrasts using categorical SES, ridge logistic regression, a linear probability model and 200 survey replicate weights. The [analysis plan](docs/analysis_plan.md) defines the outcomes, estimands, specifications and limitations. The analysis is descriptive and observational, not a causal estimate of admissions or the effect of SES.
 
-## Reproduce
+## Reproduce the study
 
-Use Python 3.10+ and the official NCES public-use 2009–16 PETS/PEAR v1.0 student file (see [data instructions](data/README.md)). Do not commit any student-level files.
+1. Download the official NCES dataset following [data access instructions](data/README.md). Only the student file is required.
+2. Create a Python 3.10+ environment (for exact versions, see `requirements-lock.txt` when present and the published results manifest).
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[dev]'
-python -m pytest tests/test_study.py -q
+python -m pip install -r requirements-lock.txt
+python -m pip install --no-deps -e '.[dev]'
+python -m pytest -q
+```
+
+If reproducing without a lockfile, use `python -m pip install -e '.[dev]'` instead of the two installation commands. On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell.
+
+3. Run the study in a new or empty output directory. Use a different directory if `results/current` already contains outputs.
+
+```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 python -m college_access.study \
   --input data/raw/hsls09_16_student_pets_pear_v1_0.dta \
-  --out results/study_v031
+  --out results/current
 ```
 
-The output directory must be empty. A failed run creates a failed manifest; choose a fresh directory for another attempt. The 200 survey replicate fits per model are intentional. All logistic models use a fixed ridge penalty of 0.16 to handle sparse-category separation; the main adjusted model is also fit at 0.04 and 0.64. See the analysis-plan amendment. Only aggregate tables are exported.
+The program executes 14 specifications and 200 BRR replicate fits per model, and fails visibly if a fit fails. Only aggregate tables are written. The manifest records input and source-code hashes, package versions, settings and completion status.
+
+## Repository structure
+
+```text
+src/college_access/
+    data.py           # load survey fields, recode, select samples
+    study_models.py   # weighted estimators, BRR, probability contrasts
+    study.py          # specifications, descriptive tables, execution
+tests/test_study.py  # independent numerical and synthetic-data tests
+docs/analysis_plan.md
+data/README.md
+```
 
 ## Outputs
 
-- `manifest.json`: input and code hashes, package versions, status and BRR settings.
-- `sample_flow.csv` and `missingness.csv`: eligibility and item selection.
-- `observed_rates.csv`: descriptive participation and enrollment-destination estimates.
-- `coefficients.csv`, `model_summary.csv`: model specifications and estimates with BRR uncertainty.
-- `predictive_margins.csv`, `ses_gaps.csv`: weighted standardized probabilities and paired top-bottom contrasts.
-- `gpa_support.csv`: sample support for GPA comparisons.
+| File | Contents |
+|---|---|
+| `manifest.json` | Input/code hashes, package versions and execution status |
+| `sample_flow.csv` | Sequential eligibility and complete-case counts |
+| `missingness.csv` | Detailed local diagnostics by SES |
+| `observed_rates.csv` | Weighted participation and destination rates |
+| `coefficients.csv` | Model coefficient estimates and BRR uncertainty |
+| `model_summary.csv` | Specifications, sample sizes and survey weights |
+| `predictive_margins.csv` | Standardized probabilities |
+| `ses_gaps.csv` | Paired highest-minus-lowest SES probability contrasts |
+| `gpa_support.csv` | Sample support for GPA scenarios |
 
-Do not publish estimates unless the manifest is complete and the results have been reviewed. Survey weights account for specified unit response patterns, not necessarily transcript or item nonresponse. Confidence intervals are pointwise, and adjustments for observables are not causal decompositions.
+Keep all student-level data local. Publish only reviewed aggregate outputs; detailed missingness tables may contain very small cells. Survey weights do not eliminate item nonresponse or conditional selection. Report pointwise confidence intervals and avoid causal interpretations of coefficient or probability changes across models.

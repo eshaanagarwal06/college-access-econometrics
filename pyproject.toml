@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "college-access-econometrics"
-version = "0.3.1"
+version = "0.3.2"
 description = "Survey-weighted observational study of socioeconomic inequality and college enrollment destinations"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24,<3", "pandas>=2,<3", "scipy>=1.10,<2", "patsy>=0.5.6,<2"]

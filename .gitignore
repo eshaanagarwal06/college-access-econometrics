@@ -1,14 +1,26 @@
+# Python environments, build artifacts and editor caches
 .venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 *.egg-info/
+build/
+dist/
+.DS_Store
+
+# Microdata and archives must stay local.
 *.dta
 *.parquet
+*.zip
+*.7z
+*.tar
+*.gz
 /data/raw/
 /data/processed/
-/results/*
-!/results/.gitkeep
-
-.DS_Store
 /data/historical/
 /data/archives/
+
+# Review aggregate results before explicitly staging them.
+/results/
