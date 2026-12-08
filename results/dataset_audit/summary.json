@@ -1,0 +1,31 @@
+{
+  "status": "not_verified",
+  "old_file": "hsls_clean_selective.dta",
+  "new_file": "hsls09_16_student_pets_pear_v1_0.dta",
+  "old_sha256": "444a8e1991a6d516e4507791652be2a6be5c7713b9ce2ba7bab9f5043c17e82a",
+  "new_sha256": "4d37aa9e921592462e3aee344aced0ee5a1bb8652400201ca731e3c448880dd7",
+  "old_expected_n": 9334,
+  "old_n_matches_paper": true,
+  "old_vs_new_raw_ids": {
+    "old_n": 9334,
+    "new_n": 23503,
+    "matched_n": 9334,
+    "old_only_n": 0,
+    "new_only_n": 14169
+  },
+  "missing_new_required_fields": [],
+  "missing_old_fields": [],
+  "old_variable_count": 18,
+  "new_variable_count": 10521,
+  "metadata_note": "Old labels may have been edited by the original cleaning script. New-only fields are relative to the cleaned subset, not the unavailable historical raw release.",
+  "old_vs_new_clean_ids": {
+    "old_n": 9334,
+    "new_n": 9334,
+    "matched_n": 9334,
+    "old_only_n": 0,
+    "new_only_n": 0
+  },
+  "old_weight_sum": 1999133.732528,
+  "new_clean_weight_sum": 1999133.732528,
+  "candidate_n_matches_paper": true
+}

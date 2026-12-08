@@ -8,3 +8,7 @@ __pycache__/
 /data/processed/
 /results/*
 !/results/.gitkeep
+
+.DS_Store
+/data/historical/
+/data/archives/
