@@ -9,8 +9,8 @@ This is a descriptive economics study using the HSLS:09 2009 ninth-grade cohort,
 Use Python 3.14 (validated on 3.14.10). The original raw Stata file should be at `data/raw/hsls09_16_student_pets_pear_v1_0.dta`, or supply the existing path. See [data access](data/README.md). Keep the raw file private. From the repository root:
 
 ```bash
-python3.14 -m venv .venv-concentration
-source .venv-concentration/bin/activate
+python3.14 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements-lock.txt
 python -m pytest -q
 
