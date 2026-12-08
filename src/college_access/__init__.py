@@ -1,1 +1,1 @@
-"""Survey-weighted research on socioeconomic inequality in higher education."""
+"""Descriptive survey analysis of socioeconomic disparities in college access."""

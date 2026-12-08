@@ -1,5 +1,6 @@
 # Python environments, build artifacts and editor caches
 .venv/
+.venv-concentration/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -24,3 +25,4 @@ dist/
 
 # Review aggregate results before explicitly staging them.
 /results/
+/exhibits/

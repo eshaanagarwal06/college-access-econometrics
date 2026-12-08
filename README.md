@@ -1,87 +1,62 @@
-# Socioeconomic Inequality and Access to Selective Higher Education
+# Beyond College Access
 
-An observational study of educational opportunity using public-use data from the NCES High School Longitudinal Study of 2009 (HSLS:09).
+**Research question:** Is the gap in highly selective first-college attendance more concentrated near the top of the socioeconomic distribution than the gap in any college attendance?
 
-## Research question
+This is a descriptive economics study using the HSLS:09 2009 ninth-grade cohort, with attendance measured through February 2016. The main statistic is the difference across outcomes in `(P5 - P4) / (P5 - P1)`, where `Pq` is a survey-weighted confirmed attendance probability for SES quintile q. Classification bounds retain all uncertain observations, and all statistics use 200 matched balanced repeated replication (BRR) weights. No causal interpretation or regression controls. See [analysis plan](docs/analysis_plan.md) and [data dictionary](docs/data_dictionary.md).
 
-How does ninth-grade socioeconomic status relate to enrollment at highly selective four-year colleges among students with observed postsecondary destinations? How do these disparities vary after accounting for demographics, school environment and academic preparation? College participation is analyzed separately.
+## Setup and reproduce
 
-The study estimates weighted probabilities and contrasts using categorical SES, ridge logistic regression, a linear probability model and 200 survey replicate weights. The [analysis plan](docs/analysis_plan.md) defines the outcomes, estimands, specifications and limitations. The analysis is descriptive and observational, not a causal estimate of admissions or the effect of SES.
-
-## Reproduce the study
-
-1. Download the official NCES dataset following [data access instructions](data/README.md). Only the student file is required.
-2. Create a Python 3.10+ environment (for exact versions, see `requirements-lock.txt` when present and the published results manifest).
+Use Python 3.14 (validated on 3.14.10). The original raw Stata file should be at `data/raw/hsls09_16_student_pets_pear_v1_0.dta`, or supply the existing path. See [data access](data/README.md). Keep the raw file private. From the repository root:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+python3.14 -m venv .venv-concentration
+source .venv-concentration/bin/activate
 python -m pip install -r requirements-lock.txt
-python -m pip install --no-deps -e '.[dev]'
 python -m pytest -q
+
+PYTHONPATH=src OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  python -m college_access.concentration \
+  --input data/raw/hsls09_16_student_pets_pear_v1_0.dta \
+  --out results/concentration
 ```
 
-If reproducing without a lockfile, use `python -m pip install -e '.[dev]'` instead of the two installation commands. On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell.
+The result directory must be new or empty. Choose a new run directory instead of deleting earlier runs. The chunked Stata loader uses only required variables. Expected checks for the exact original file: 23,503 raw rows, 15,909 eligible students, 200 replicate weights, primary confirmed-outcome contrast approximately 36.60 percentage points (95% CI 28.13–45.07). Compare the complete outputs, not just the headline. The manifest fingerprints the actual input and source files. A different dataset hash or materially different estimate requires investigation.
 
-3. Run the study in a new or empty output directory. Use a different directory if `results/current` already contains outputs.
+### Optional paper figures
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
-python -m college_access.study \
-  --input data/raw/hsls09_16_student_pets_pear_v1_0.dta \
-  --out results/current
+PYTHONPATH=src python -m college_access.concentration_reporting \
+  --run results/concentration --out results/concentration/figures
 ```
 
-The program executes 14 specifications and 200 BRR replicate fits per model, and fails visibly if a fit fails. Only aggregate tables are written. The manifest records input and source-code hashes, package versions, settings and completion status.
-
-## Repository structure
-
-```text
-src/college_access/
-    data.py           # load survey fields, recode, select samples
-    study_models.py   # weighted estimators, BRR, probability contrasts
-    study.py          # conditional selectivity models and execution
-    pathways.py       # cohort-wide destinations, bounds and decomposition
-tests/               # numerical and synthetic-data tests
-docs/analysis_plan.md
-data/README.md
-```
+This produces only the two main figures: socioeconomic attendance gradients and upper-end gap concentration. No duplicate table CSVs, appendix plots or website are generated. Use the original aggregate CSVs as the authoritative table inputs when drafting the manuscript.
 
 ## Outputs
 
-| File | Contents |
+| File | Use |
 |---|---|
-| `manifest.json` | Input/code hashes, package versions and execution status |
-| `sample_flow.csv` | Sequential eligibility and complete-case counts |
-| `missingness.csv` | Detailed local diagnostics by SES |
-| `observed_rates.csv` | Weighted participation and destination rates |
-| `coefficients.csv` | Model coefficient estimates and BRR uncertainty |
-| `model_summary.csv` | Specifications, sample sizes and survey weights |
-| `predictive_margins.csv` | Standardized probabilities |
-| `ses_gaps.csv` | Paired highest-minus-lowest SES probability contrasts |
-| `gpa_support.csv` | Sample support for GPA scenarios |
+| `sample_flow.csv` | Raw, positive-weight and eligible sample counts |
+| `probabilities.csv` | All quintile attendance probabilities, confirmed and possible, by participation rule |
+| `concentration.csv` | Overall gap, top increment, normalized ratio, bounds and absolute contrast by outcome |
+| `contrasts.csv` | Primary and absolute cross-outcome contrasts, classification endpoints and imputation sensitivity |
+| `deciles.csv` | Alternative SES grouping estimates |
+| `decile_contrast.csv` | Cross-outcome contrast using weighted deciles |
+| `diagnostics.csv` | Minimum feasible denominators and bound-vertex diagnostics |
+| `manifest.json` | Input and code hashes, versions, survey specification, output row counts, completion status |
 
-Keep all student-level data local. Publish only reviewed aggregate outputs; detailed missingness tables may contain very small cells. Survey weights do not eliminate item nonresponse or conditional selection. Report pointwise confidence intervals and avoid causal interpretations of coefficient or probability changes across models.
+Estimates, standard errors and interval limits in CSVs are on the probability/ratio scale. Multiply differences by 100 for percentage points; multiply ratios by 100 for percentages. Bound-endpoint confidence intervals are not the same as a confidence interval for the confirmed estimate. The absolute contrast is less robust than the normalized contrast; both are retained. See [validation memo](docs/validation.md).
 
-## Cohort-wide pathways through February 2016
+## Project organization
 
-Estimate mutually exclusive post-high-school destinations for the positive-weight
-baseline-to-second-follow-up domain with known baseline SES. Retain unresolved
-participation and unknown institution selectivity as separate categories. This
-module also calculates partial-identification bounds and decomposes confirmed
-access disparities into participation and destination components on the domain
-with resolved participation. All contrasts use paired BRR estimates.
+- `src/college_access/concentration_data.py`: input validation, sample and classification.
+- `src/college_access/concentration.py`: all primary and robustness estimates, BRR, manifest.
+- `src/college_access/concentration_reporting.py`: optional two-figure generator.
+- `tests/test_concentration.py`: numerical, classification, failure and end-to-end Stata tests.
+- `docs/`: design, data dictionary, literature notes, decision log and validation.
+- `data/raw/` and `results/`: local, ignored by Git; review aggregate outputs before staging them explicitly.
 
-```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
-python -m college_access.pathways \
-  --input data/raw/hsls09_16_student_pets_pear_v1_0.dta \
-  --out results/pathways
-```
+The earlier ridge-logit, GPA and pathway-decomposition research is superseded and retained in Git history at commit `373b29abd959875fac64e15f26c72b7240856a2e`. The local migration script creates `research/concentration` without committing or pushing, and saves the previous local results outside the repository. No raw records or pregenerated results ship with the update.
 
-See the [pathways methodology](docs/analysis_plan.md#cohort-wide-pathways-through-february-2016).
-Outputs include `destination_rates.csv`, `cohort_bounds.csv`,
-`destination_contrasts.csv`, `gap_bounds.csv`, `decomposition.csv`,
-`sample_flow.csv` and `manifest.json`. `evidence_audit.csv` and
-`response_patterns_local.csv` are local diagnostics, not publication tables.
-Review all outputs for sparse cells before publishing.
+## Research status
+
+The estimator has been rerun against the original HSLS file, with all seven CSVs exactly matching the earlier validated outputs in the analysis environment. Local macOS replication completed successfully, with all nine tests passing. The revised design is exploratory and informed by prior results, not preregistered. Outstanding checks before publication: NCES Appendix L composite construction and full survey routing, exact published NCES denominator reconciliation, disclosure review, faculty assessment of originality, and journal requirements. No manuscript is included. Do not interpret the contrast as causal or as a conventional measure of income concentration.

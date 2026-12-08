@@ -4,16 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "college-access-econometrics"
-version = "0.3.2"
-description = "Survey-weighted observational study of socioeconomic inequality and college enrollment destinations"
-requires-python = ">=3.10"
-dependencies = ["numpy>=1.24,<3", "pandas>=2,<3", "scipy>=1.10,<2", "patsy>=0.5.6,<2"]
+version = "0.4.0"
+description = "Survey-weighted descriptive study of the concentration of SES attendance gaps"
+requires-python = ">=3.14,<3.15"
+dependencies = ["numpy==2.3.5", "pandas==2.3.3"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7,<9", "statsmodels>=0.14,<0.15"]
+figures = ["matplotlib==3.10.8"]
+dev = ["pytest==9.0.2"]
 
 [project.scripts]
-college-access = "college_access.study:main"
+college-access = "college_access.concentration:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
