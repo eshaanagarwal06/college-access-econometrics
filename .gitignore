@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+*.dta
+*.parquet
+/data/raw/
+/data/processed/
+/results/*
+!/results/.gitkeep
